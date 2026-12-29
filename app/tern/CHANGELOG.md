@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 - Each tab remembers its own Files pane width
 - Relayout on close also evens out the blocks left behind when one is parked or moved to another tab, session or window
+- Hold and drag to select words in notes and code; lift your finger to open the editing menu.
 
 #### Carly
 
@@ -27,6 +28,8 @@ versions (`src/changelog.rs`).
 - Title-bar buttons grow when you fold a 2-in-1 into tablet posture and return to their usual size in laptop posture
 
 ### Fixed
+
+- Paragraphs in a note flashed as boxes while you dragged a selection across them
 
 #### omp & agent chats
 

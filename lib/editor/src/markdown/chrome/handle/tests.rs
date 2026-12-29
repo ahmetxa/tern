@@ -8,7 +8,8 @@ use std::fmt::Write as _;
 
 use stencil_math::Vec2;
 use stencil_ui::{
-	Document, EditCommand, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, gfx::Rect,
+	Document, EditCommand, InputEvent, InputTuning, Key, Modifiers, NodeId, Pointer, PointerButton,
+	PointerType, gfx::Rect,
 };
 
 use super::{Op, TURNS, Turn, op_command, picked};
@@ -543,6 +544,72 @@ fn find_text(ui: &Document, el: NodeId, text: &str) -> Option<NodeId> {
 		return Some(el);
 	}
 	ui.children(el).iter().find_map(|&c| find_text(ui, c, text))
+}
+
+/// How the selection shows: blocks tinted `.mde-picked`, rects highlighted.
+fn look(app: &mut App) -> (usize, usize) {
+	let tinted = blocks(app)
+		.iter()
+		.filter(|(el, _)| app.ui.has_class(*el, "mde-picked"))
+		.count();
+	(tinted, app.md().overlay.borrow().sel.len())
+}
+
+#[test]
+fn a_text_drag_over_whole_blocks_tints_them_only_once_it_ends() {
+	let finger = Pointer { kind: PointerType::Touch, id: 2, primary: true, ..Pointer::MOUSE };
+	let (button, mods) = (PointerButton::Primary, Modifiers::default());
+	for pointer in [Pointer::MOUSE, finger] {
+		let kind = pointer.kind;
+		let down = |x, y| InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods };
+		let hold_ms = InputTuning::default().long_press_ms + 50.0;
+		let mut app = app(SIX);
+		let mut clock = Clock(16.0);
+		let els = blocks(&mut app);
+		let (first, last) = (rect(&mut app, els[0].0), rect(&mut app, els[3].0));
+		let (x, y) = (first.x + 1.0, first.center().y);
+		app.send(down(x, y));
+		if kind == PointerType::Touch {
+			clock.run(&mut app, hold_ms);
+			app.ui.run_callbacks();
+		}
+		// Down through the paragraphs and the gaps between them, back up to
+		// where the selection covers whole blocks.
+		let mut whole = None;
+		let steps = (last.center().y - y) as usize;
+		for k in 1..=steps {
+			let at = y + k as f32;
+			app.send(InputEvent::PointerMove { x, y: at, pointer, mods });
+			clock.run(&mut app, 8.0);
+			let state = app.md().editor.state();
+			let empty = state.selection.empty();
+			if picked(&state.doc, state.selection).is_some() {
+				whole = Some(at);
+			}
+			let (tinted, highlit) = look(&mut app);
+			assert_eq!(tinted, 0, "{kind:?}: blocks tinted mid-drag at y {at}");
+			assert!(empty || highlit > 0, "{kind:?}: no text highlight mid-drag at y {at}");
+		}
+		let at = whole.expect("the drag covered whole blocks in a gap");
+		app.send(InputEvent::PointerMove { x, y: at, pointer, mods });
+		app.send(InputEvent::PointerUp { x, y: at, button, pointer, mods });
+		clock.run(&mut app, 16.0);
+		let (tinted, highlit) = look(&mut app);
+		assert!(tinted > 1 && highlit == 0, "{kind:?}: the lift shows {tinted} blocks picked");
+
+		if kind == PointerType::Touch {
+			// A still hold on the picked blocks leaves them as they look.
+			app.send(down(x, y));
+			clock.run(&mut app, hold_ms);
+			app.ui.run_callbacks();
+			clock.run(&mut app, 16.0);
+			assert!(app.md().editor.dragging(), "the hold took the selection");
+			assert_eq!(look(&mut app), (tinted, 0), "the hold changed the blocks' look");
+			app.send(InputEvent::PointerCancel { id: 2 });
+			clock.run(&mut app, 16.0);
+			assert_eq!(look(&mut app), (tinted, 0), "the cancel changed the blocks' look");
+		}
+	}
 }
 
 #[test]

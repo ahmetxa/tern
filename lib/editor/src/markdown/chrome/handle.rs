@@ -30,7 +30,8 @@
 //! **Block selection.** The blocks of a block selection ([`picked`]: a
 //! selected block, or a selection running over whole sibling blocks) carry
 //! `.mde-picked`; the overlay draws no text highlight or ring for them
-//! (the editor's keys act on them: ⇧↑/⇧↓, ⌘D, ⌫).
+//! (the editor's keys act on them: ⇧↑/⇧↓, ⌘D, ⌫). A drag selecting text
+//! keeps the text highlight until it ends, whatever blocks it passes over.
 
 #[cfg(test)]
 mod tests;
@@ -149,6 +150,9 @@ pub(in crate::markdown) struct Handle {
 	picked: Vec<NodeId>,
 	/// What they were painted for (selection, document).
 	of:     Option<(Selection, Node)>,
+	/// They were painted while a drag was selecting text, which hides a block
+	/// selection: due again once it ends.
+	held:   bool,
 	/// The block menu.
 	menu:   Option<MenuHandle>,
 }
@@ -157,6 +161,11 @@ impl Handle {
 	/// Whether a block drag is on.
 	pub(in crate::markdown) const fn dragging(&self) -> bool {
 		self.drag.is_some()
+	}
+
+	/// Whether the selection shows as tinted blocks, not a text highlight.
+	pub(in crate::markdown) const fn tints_blocks(&self) -> bool {
+		!self.picked.is_empty()
 	}
 }
 
@@ -434,21 +443,25 @@ pub(super) fn tick(ed: &mut MarkdownEditor, ui: &mut UiDoc, now: f64) -> bool {
 	false
 }
 
-/// Paints `.mde-picked` on the blocks of the block selection.
-fn paint_picked(ed: &mut MarkdownEditor, ui: &mut UiDoc) {
+/// Paints `.mde-picked` on the blocks of the block selection. A drag
+/// extending a text selection covers whole blocks only in passing, so it
+/// tints none until it ends; blocks tinted before it stay so until it moves
+/// the selection.
+pub(in crate::markdown) fn paint_picked(ed: &mut MarkdownEditor, ui: &mut UiDoc) {
 	let state = ed.editor.state();
 	let (sel, doc) = (state.selection, &state.doc);
-	if ed
-		.chrome
-		.handle
-		.of
-		.as_ref()
-		.is_some_and(|(s, d)| *s == sel && d.ptr_eq(doc))
+	let held = ed.editor.dragging() && !sel.is_node();
+	let h = &ed.chrome.handle;
+	if (held || !h.held)
+		&& h
+			.of
+			.as_ref()
+			.is_some_and(|(s, d)| *s == sel && d.ptr_eq(doc))
 	{
 		return;
 	}
 	let mut els = Vec::new();
-	if let Some(range) = picked(doc, sel) {
+	if !held && let Some(range) = picked(doc, sel) {
 		let parent = doc.resolve(range.from).node(range.depth).clone();
 		let mut pos = range.from;
 		for i in range.start_index..range.end_index {
@@ -469,6 +482,7 @@ fn paint_picked(ed: &mut MarkdownEditor, ui: &mut UiDoc) {
 	}
 	h.picked = els;
 	h.of = Some((sel, doc.clone()));
+	h.held = held;
 }
 
 /// What the handle's block `unit` stands for: the selection's blocks when

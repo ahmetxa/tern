@@ -234,8 +234,7 @@ pub fn update(ed: &mut MarkdownEditor, ui: &mut Document) {
 	sel.clear();
 	// Picked blocks show their own tint (`.mde-picked`), no highlight or
 	// ring.
-	let state = ed.editor.state();
-	let picked = super::chrome::handle::picked(&state.doc, state.selection).is_some();
+	let picked = ed.chrome.handle.tints_blocks();
 	if !picked {
 		ed.editor.selection_rects(ui, &mut sel);
 	}
