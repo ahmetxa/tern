@@ -59,7 +59,8 @@ use windows_sys::{
 				Ime::ISC_SHOWUICOMPOSITIONWINDOW,
 				KeyboardAndMouse::{
 					GetActiveWindow, GetFocus, ReleaseCapture, SetCapture, TME_LEAVE, TME_NONCLIENT,
-					TRACKMOUSEEVENT, TrackMouseEvent, VK_F11, VK_MENU, VK_PACKET, VK_PROCESSKEY,
+					TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL, VK_F11, VK_MENU, VK_PACKET,
+					VK_PROCESSKEY,
 				},
 				Pointer::POINTER_FLAG_CANCELED,
 			},
@@ -124,6 +125,7 @@ use super::{
 	ime,
 	input::{self, Contact, KeyMessage},
 	menu::{Chosen, MenuBar, NativeMenu, colorref, wide},
+	pinch::{self, Pinch},
 	shortcuts::Shortcuts,
 	system::{self, SystemState},
 	taskbar::{self, Taskbar},
@@ -167,6 +169,8 @@ pub const WM_WEBVIEW: u32 = WM_APP + 7;
 pub const WM_GLOBAL_INPUT: u32 = WM_APP + 8;
 /// Timer id of [`Host::request_frame_after`].
 const FRAME_TIMER: usize = 1;
+/// Timer id of [`pinch::PAUSE_MS`], set while a touchpad pinch is under way.
+const PINCH_TIMER: usize = 2;
 /// The window class.
 const CLASS: PCWSTR = w!("StencilWindow");
 /// Points per inch at scale 1.
@@ -432,6 +436,8 @@ pub struct Shared {
 	cursor_rest:             Cell<Option<(i32, i32)>>,
 	/// Previous primary pen or touch press, for tap counting.
 	last_tap:                Cell<Option<Press>>,
+	/// The touchpad pinch under way over the window.
+	pinch:                   Cell<Pinch>,
 	/// A left-button press is being dispatched (window drags allowed).
 	pressing:                Cell<Option<Pressing>>,
 	/// Caret rect of the focused text field; `Some` enables text input.
@@ -871,6 +877,7 @@ impl Shared {
 			grip: Cell::new(None),
 			cursor_rest: Cell::new(None),
 			last_tap: Cell::new(None),
+			pinch: Cell::default(),
 			pressing: Cell::new(None),
 			caret: Cell::new(None),
 			ime: Cell::new(true),
@@ -1159,6 +1166,9 @@ impl Shared {
 				self.timer_deadline.set(None);
 				self.request_frame();
 			},
+			WM_TIMER if wparam == PINCH_TIMER => {
+				self.end_pinch_if(|pinch| pinch.paused(input::ctrl_down()));
+			},
 			WM_PAINT => self.paint(),
 			WM_ERASEBKGND => return Some(1),
 			WM_SIZE if wparam != SIZE_MINIMIZED as usize => {
@@ -1282,6 +1292,9 @@ impl Shared {
 			WM_POINTERLEAVE => return self.contact_left(input::pointer_id(wparam)),
 			WM_MOUSEWHEEL | WM_MOUSEHWHEEL => self.wheel(msg == WM_MOUSEHWHEEL, wparam, lparam),
 			WM_KEYUP | WM_SYSKEYUP => {
+				if wparam == usize::from(VK_CONTROL) {
+					self.end_pinch();
+				}
 				if !self.key_up(KeyMessage::new(wparam, lparam)) {
 					return None;
 				}
@@ -1355,6 +1368,7 @@ impl Shared {
 				if self.set_pointer_lock(false) {
 					self.dispatch(Event::PointerUnlocked);
 				}
+				self.end_pinch();
 				self.a11y.window_focus(false);
 				self.dispatch(Event::WindowFocus(false));
 			},
@@ -2003,6 +2017,23 @@ impl Shared {
 		consumed
 	}
 
+	/// Delivers `events` to the app in one callback, so that the host actions
+	/// and events that handling one of them causes come after the last; queues
+	/// them like [`dispatch`](Self::dispatch) when a callback is running.
+	fn dispatch_together(&self, mut events: impl Iterator<Item = Event>) {
+		if !self.attached.get() {
+			return;
+		}
+		let delivered = self.with_client(|app, host| {
+			for event in events.by_ref() {
+				app.event(host, event);
+			}
+		});
+		if delivered.is_none() {
+			self.queued.borrow_mut().extend(events.map(Queued::Event));
+		}
+	}
+
 	/// Key-down, before `TranslateMessage` (Alt codes aside, see
 	/// [`alt_code`](Self::alt_code)): [`Event::Key`] first, then
 	/// (unconsumed) the installed menu's accelerators, the Edit-menu and
@@ -2325,6 +2356,7 @@ impl Shared {
 			let press =
 				Press::next(self.last_press.get(), clock::now(), pos, button, self.multi_click());
 			self.last_press.set(Some(press));
+			self.end_pinch();
 			self
 				.pressing
 				.set((button == PointerButton::Primary).then_some(Pressing::Mouse));
@@ -2431,6 +2463,7 @@ impl Shared {
 				} else {
 					1
 				};
+				self.end_pinch();
 				self.pressing.set(
 					pointer
 						.primary
@@ -2643,9 +2676,39 @@ impl Shared {
 		}
 	}
 
+	/// A step of a touchpad pinch at `pos`: its phased [`Event::Magnify`]s.
+	fn pinch_step(&self, pos: Vec2, notches: f64) {
+		let mut pinch = self.pinch.get();
+		let events = pinch.step(pos, notches);
+		self.pinch.set(pinch);
+		// SAFETY: (re)arms this window's own timer.
+		unsafe { SetTimer(self.hwnd(), PINCH_TIMER, pinch::PAUSE_MS, None) };
+		// Were the app to open a dialog as the pinch begins, losing the focus
+		// would end it ahead of its first step.
+		self.dispatch_together(events);
+	}
+
+	/// Ends the touchpad pinch under way, if there is one.
+	fn end_pinch(&self) {
+		self.end_pinch_if(Pinch::end);
+	}
+
+	/// Ends the touchpad pinch if `over` does, delivering the event it gives.
+	fn end_pinch_if(&self, over: impl FnOnce(&mut Pinch) -> Option<Event>) {
+		let mut pinch = self.pinch.get();
+		let ended = over(&mut pinch);
+		self.pinch.set(pinch);
+		if let Some(ended) = ended {
+			// SAFETY: kills this window's own timer.
+			unsafe { KillTimer(self.hwnd(), PINCH_TIMER) };
+			self.dispatch(ended);
+		}
+	}
+
 	/// Wheel: [`Event::Scroll`] in DOM sign and points (Shift turns a
-	/// vertical wheel horizontal), or [`Event::Magnify`] for Ctrl+wheel
-	/// (touchpad pinches arrive that way).
+	/// vertical wheel horizontal), or [`Event::Magnify`] for Ctrl+wheel: one
+	/// phased gesture for a touchpad pinch, which arrives that way, phaseless
+	/// steps otherwise.
 	fn wheel(&self, horizontal: bool, wparam: WPARAM, lparam: LPARAM) {
 		let (x, y) = input::lparam_point(lparam);
 		let mut client = POINT { x, y };
@@ -2654,6 +2717,13 @@ impl Shared {
 		let pos: crate::Vec2 = self.point((client.x, client.y)).as_vec2();
 		let notches = input::wheel_notches(wparam);
 		let held = input::held();
+		if !horizontal && !held.shift && input::is_pinch_step(wparam, self.pinch.get().under_way()) {
+			self.pinch_step(pos, notches);
+			return;
+		}
+		// Fingers scrolling under a held Ctrl may turn the wheel by exactly a
+		// notch once: the zoom steps that follow are not that pinch's.
+		self.end_pinch();
 		if held.ctrl && !horizontal && !held.shift {
 			self.dispatch(Event::Magnify {
 				pos,

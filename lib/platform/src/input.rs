@@ -137,7 +137,8 @@ pub enum Event {
 	},
 	/// Trackpad pinch; `delta` is the `NSEvent.magnification` increment (on
 	/// the web and Windows, derived from Ctrl+wheel, which browsers and
-	/// precision touchpads report pinches as, without phases).
+	/// precision touchpads report pinches as; without phases on the web and
+	/// before Windows 11 24H2).
 	Magnify {
 		/// Pointer position.
 		pos:   Vec2,

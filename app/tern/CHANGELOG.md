@@ -31,6 +31,7 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - Dragging the title bar with a finger or pen didn't move the window, and its corners were hard to resize by touch
+- Pinching on a touchpad didn't change the text size (fixed for Windows 11 24H2 and later)
 
 ## 1.0.7
 
