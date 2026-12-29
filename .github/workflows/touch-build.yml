@@ -1,0 +1,95 @@
+name: Touch test build
+
+# Throwaway, for the fork only: a tern.exe of touch/all to try by hand on a
+# touch screen, and the Linux clippy and tests of the packages the touch pull
+# requests change. Formatting and Windows clippy ran before the push.
+on:
+   push:
+      branches: [touch/ci]
+
+permissions:
+   contents: read
+
+defaults:
+   run:
+      shell: bash
+
+jobs:
+   build:
+      name: tern.exe
+      runs-on: windows-latest
+      timeout-minutes: 330
+      env:
+         CARGO_TERM_COLOR: never
+         CARGO_INCREMENTAL: '0'
+         # tools/build/package-tern.sh's build, less what only a release
+         # needs: LTO and line tables.
+         CARGO_PROFILE_CI_LTO: 'off'
+         CARGO_PROFILE_CI_DEBUG: 'false'
+         TERN_VERSION: 1.0.7
+      steps:
+         - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+           with:
+              persist-credentials: false
+
+         - name: Install Rust
+           run: rustup toolchain install
+
+         - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+           with:
+              cache-on-failure: true
+
+         # Without TERN_BUILD_COMMIT: a Tern that knows its commit updates
+         # itself and renews its registration with the shell.
+         - name: Build
+           run: >-
+              cargo build -p tern --bin tern --no-default-features
+              --features tern/luau-jit,tern/devtools --profile ci --locked
+
+         - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+           with:
+              name: tern-touch
+              path: target/ci/tern.exe
+              if-no-files-found: error
+              retention-days: 7
+
+   # `just test` on the whole workspace runs out of a hosted runner: one job at
+   # a time, and only the packages the pull requests change and Tern on top.
+   test:
+      name: Linux (clippy, tests)
+      runs-on: ubuntu-24.04
+      timeout-minutes: 180
+      env:
+         CARGO_TERM_COLOR: never
+         CARGO_INCREMENTAL: '0'
+         CARGO_BUILD_JOBS: '1'
+         NEXTEST_PROFILE: ci
+      steps:
+         - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+           with:
+              persist-credentials: false
+
+         - name: Install Rust
+           run: rustup toolchain install
+
+         - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
+           with:
+              tool: just,cargo-nextest
+              fallback: none
+
+         - name: Install Linux test dependencies
+           run: |
+              sudo apt-get update
+              sudo apt-get install -y --no-install-recommends mold mesa-vulkan-drivers libvulkan1 libegl1 libegl-mesa0 libgl1-mesa-dri fonts-dejavu-core jq
+              echo 'COMPILER_PATH=/usr/libexec/mold' >>"$GITHUB_ENV"
+
+         - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+           with:
+              cache-on-failure: true
+
+         - name: Test
+           run: |
+              just assets lib app tools/oracle/native
+              packages=(-p stencil-ui -p stencil-platform -p stencil-window -p stencil-termview -p stencil-editor -p tern)
+              cargo clippy "${packages[@]}" --all-targets --locked
+              cargo nextest run "${packages[@]}" --tests --locked --no-fail-fast
