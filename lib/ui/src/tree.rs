@@ -611,6 +611,9 @@ pub struct Node {
 	/// Membership in the paint-root and anchored-box lists. Hot paint and
 	/// layout walks test these bits rather than searching the open layers.
 	pub(crate) layer_flags:   u8,
+	/// What finger presses beside this box count as its own when the host
+	/// enables wide targets ([`Document::widen_touch_target`]).
+	pub(crate) touch_span:    Option<crate::TouchSpan>,
 	/// Cascade output.
 	pub(crate) style:         style::NodeStyle,
 	/// Running transitions and animations.
@@ -655,6 +658,7 @@ impl Node {
 			intrinsic: None,
 			painted: None,
 			layer_flags: 0,
+			touch_span: None,
 			style: style::NodeStyle::default(),
 			anim: anim::NodeAnim::default(),
 			layout: layout::NodeLayout::default(),

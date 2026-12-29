@@ -459,8 +459,10 @@ fn press(ui: &mut stencil_ui::Document, root: NodeId, ev: &Event) -> bool {
 		let took = if hold {
 			ed.editor.hold_word(ui, x, y, views)
 		} else {
-			ed.editor
-				.pointer_down(ui, x, y, button, clicks, mods, views)
+			(touch && button == PointerButton::Primary && ed.editor.press_task_box(ui, target, views))
+				|| ed
+					.editor
+					.pointer_down(ui, x, y, button, clicks, mods, views)
 		};
 		ed.drain(ui, doc, &mut out);
 		if ed.editor.dragging() {

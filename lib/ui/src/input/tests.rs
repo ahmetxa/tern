@@ -4,7 +4,7 @@
 //! extents and snap positions).
 
 use super::{scroll::apply, *};
-use crate::{AttrValue, Dirty, Document, ElementState, InputTuning, NodeId, Tag};
+use crate::{AttrValue, Dirty, Document, ElementState, InputTuning, NodeId, Tag, TouchSpan};
 
 #[derive(Clone, Default)]
 struct Log(std::rc::Rc<std::cell::RefCell<Vec<String>>>);
@@ -3203,6 +3203,100 @@ fn touch_and_scrollbar_grabs_cancel_pending_wheel_travel() {
 	assert!(app.ui.input.wheels.is_empty(), "a stationary thumb grab also cancels");
 	run_frames(&mut app, t);
 	assert_eq!(scroll_top(&app, s), grabbed);
+}
+
+#[test]
+fn tablet_touch_drag_moves_native_scrollbar_thumb_instead_of_panning() {
+	let (mut app, s, _) = scroller_app(".s{overflow-x:auto}.i{width:2000px}");
+	for axis in 0..2 {
+		let mut start = gfx::Vec2::ZERO;
+		start[axis] = 170.0;
+		let across = 1 - axis;
+		for tablet in [true, false] {
+			app.ui.set_wide_touch_targets(tablet);
+			app.ui.set_scroll(s, start.x, start.y);
+			app.ui.flush();
+			let bar = crate::paint::scrollbar::bars_local(&app.ui, s)[axis].expect("scrollbar");
+			let mut touch = bar.thumb.center();
+			touch[across] = if axis == 0 {
+				bar.grab.bottom()
+			} else {
+				bar.grab.right()
+			} - 26.0;
+			let mut moved = touch;
+			moved[axis] += 18.0;
+			app.ui.handle_input(touch_down(1, touch.x, touch.y));
+			assert!((app.ui.node(s).scroll[axis] - start[axis]).abs() < 0.1);
+			app.ui.handle_input(touch_move(1, moved.x, moved.y));
+			app.ui.handle_input(touch_up(1, moved.x, moved.y));
+			let end = app.ui.node(s).scroll[axis];
+			if tablet {
+				assert!(end > start[axis], "axis {axis}: thumb follows the finger");
+			} else {
+				assert!(end < start[axis], "axis {axis}: the finger pans the page");
+			}
+			assert_eq!(app.ui.node(s).scroll[across], 0.0);
+		}
+	}
+}
+
+#[test]
+fn a_row_tall_finger_target_ends_where_the_next_row_starts() {
+	let mut app = app();
+	let errors = app.ui.add_sheet(
+		"rows.css",
+		"html,body{margin:0}.list{margin-left:60px;width:200px}.rtl{direction:rtl}.row{display:flex;\
+		 align-items:flex-start;gap:10px;margin-bottom:5px}.box{width:16px;height:16px;flex:none;\
+		 margin-top:4px}.label{display:block;flex:1}.text{height:21px}.tall{height:42px}.\
+		 nested{margin:5px 0 0}",
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let div = |app: &mut App, parent, class: &str| {
+		let node = el(app, parent, Tag::Div);
+		app.ui.add_class(node, class);
+		node
+	};
+	let row = |app: &mut App, list, text| {
+		let row = div(app, list, "row");
+		let control = div(app, row, "box");
+		app.ui.widen_touch_target(control, TouchSpan::Row);
+		let label = div(app, row, "label");
+		div(app, label, text);
+		(control, label)
+	};
+	let list = div(&mut app, body, "list");
+	let (one, _) = row(&mut app, list, "text");
+	let (wrapped, _) = row(&mut app, list, "tall");
+	let (parent, label) = row(&mut app, list, "text");
+	let nested = div(&mut app, label, "nested");
+	let (child, _) = row(&mut app, nested, "text");
+	app.ui.flush();
+
+	// Rows start at 0, 26 and 73, the child's at 99; boxes at x 60 and 86.
+	let hit = |app: &App, x, y| crate::paint::wide_touch_hit(&app.ui, x, y);
+	for (y, expected) in [
+		(0.5, one),
+		(25.5, one),
+		(26.5, wrapped),
+		(72.5, wrapped),
+		(73.5, parent),
+		(98.5, parent),
+		(99.5, child),
+		(124.5, child),
+	] {
+		assert_eq!(hit(&app, 59.0, y), Some(expected), "beside the box at y {y}");
+	}
+	assert_ne!(hit(&app, 40.0, 110.0), Some(parent), "a nested row is not its parent's");
+	assert_ne!(hit(&app, 31.0, 10.0), Some(one), "44px across, the box included");
+	assert_ne!(hit(&app, 90.0, 10.0), Some(one), "the label is not the box's");
+
+	// Right to left the box ends the row at x 260 and its target points away
+	// from the label.
+	app.ui.add_class(list, "rtl");
+	app.ui.flush();
+	assert_eq!(hit(&app, 280.0, 24.0), Some(one));
+	assert_ne!(hit(&app, 230.0, 10.0), Some(one));
 }
 
 #[test]

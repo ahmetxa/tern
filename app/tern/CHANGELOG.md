@@ -26,6 +26,7 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - Title-bar buttons grow when you fold a 2-in-1 into tablet posture and return to their usual size in laptop posture
+- Scrollbars and Markdown to-do boxes are easier to grab or tap with a finger in tablet posture, without changing how they look.
 
 ### Fixed
 

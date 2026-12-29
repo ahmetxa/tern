@@ -5,7 +5,7 @@
 
 use std::{ops::Range, rc::Rc};
 
-use stencil_ui::{Document, NodeId, Tag};
+use stencil_ui::{Document, NodeId, Tag, TouchSpan};
 
 use crate::edit::model::{Attrs, Mark, MarkAttrs, MarkType, Node, NodeType};
 
@@ -199,6 +199,7 @@ pub(super) fn node_dom(ui: &mut Document, node: &Node) -> (NodeId, Option<NodeId
 			if let Some(done) = checked {
 				let cb = child(ui, dom, Tag::Span, if done { &["cb", "on"] } else { &["cb"] });
 				ui.set_attr(cb, "role", "checkbox");
+				ui.widen_touch_target(cb, TouchSpan::Row);
 				ui.set_attr(cb, "aria-checked", if done { "true" } else { "false" });
 			}
 			let t = child(ui, dom, Tag::Span, &["li-t"]);

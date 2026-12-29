@@ -15,13 +15,15 @@ use stencil_math::Vec2;
 use super::{
 	convert, geometry,
 	look::Look,
-	order::{Extent, Item, NO_CLIP, Plan, Span},
+	order::{Extent, Geo, Item, NO_CLIP, Plan, Span},
 	plan,
 };
 use crate::{
 	Atom, Document, NodeId,
 	css::{Keyword, Property},
-	gfx, layout,
+	gfx,
+	host::{TOUCH_TARGET_WIDTH, TouchSpan},
+	layout,
 };
 
 /// Maps viewport point `(x, y)` into space `space` of `plan`.
@@ -142,6 +144,19 @@ pub fn hit_test(doc: &Document, x: f32, y: f32) -> Option<NodeId> {
 pub fn hits(doc: &Document, x: f32, y: f32) -> Hits {
 	let _span = tracing::trace_span!("hit_test").entered();
 	hit_in(doc, &plan(doc), x, y)
+}
+
+/// The topmost pointer hit, including enabled wide finger targets.
+pub(crate) fn wide_touch_hit(doc: &Document, x: f32, y: f32) -> Option<NodeId> {
+	let plan = plan(doc);
+	let target = with_scratch(|scratch| {
+		let mut probe = Probe::new(doc, &plan, x, y, scratch);
+		probe.touch_width = TOUCH_TARGET_WIDTH;
+		probe.run().pointer
+	});
+	target
+		.filter(|&n| doc.layer_allows(n))
+		.or_else(|| doc.modal_root())
 }
 
 /// The pointer target under a passive edge strip. Modal restrictions are the
@@ -369,21 +384,59 @@ fn collect_visits(plan: &Plan, from: usize, to: usize, out: &mut Vec<Visit>) {
 	}
 }
 
+/// The row a control stands before ([`TouchSpan::Row`]).
+struct Row {
+	/// Its edges, from the control's border-box top.
+	top:          f32,
+	bottom:       f32,
+	/// The label lies left of the control, as in a right-to-left list.
+	label_before: bool,
+}
+
+impl Row {
+	/// The row of `control`, whose label is the next box beside it; `None`
+	/// without one.
+	fn of(doc: &Document, control: NodeId) -> Option<Self> {
+		let boxed = |&n: &NodeId| doc.node(n).layout.has_box;
+		let item = doc.parent(control)?;
+		let label = doc
+			.children(item)
+			.iter()
+			.copied()
+			.skip_while(|&n| n != control)
+			.skip(1)
+			.find(boxed)?;
+		let [at, holder, l] = [control, item, label].map(|n| &doc.node(n).layout);
+		let mut blocks = doc.children(label).iter().copied().filter(boxed);
+		let first = blocks.next().map_or(0.0, |n| doc.node(n).layout.y);
+		let bottom = blocks
+			.next()
+			.map_or(holder.height + holder.margin.bottom, |n| l.y + doc.node(n).layout.y);
+		Some(Self {
+			top:          l.y + first - at.y,
+			bottom:       bottom - at.y,
+			label_before: l.x < at.x,
+		})
+	}
+}
+
 /// One hit test over a paint order: its point, and what it met so far.
 struct Probe<'a> {
-	doc:     &'a Document,
-	plan:    &'a Plan,
+	doc:         &'a Document,
+	plan:        &'a Plan,
 	/// The point, in viewport px.
-	x:       f32,
-	y:       f32,
+	x:           f32,
+	y:           f32,
 	/// The name of the `inert` attribute.
-	inert:   Atom,
+	inert:       Atom,
 	/// Passive strip ignored when resolving the tap underneath.
-	skip:    Option<NodeId>,
+	skip:        Option<NodeId>,
+	/// Minimum width of opted-in boxes during a primary finger hit test.
+	touch_width: f32,
 	/// The topmost box only the wheel stops at, above the pointer's.
-	wheel:   Option<NodeId>,
+	wheel:       Option<NodeId>,
 	/// Reusable scratch buffers (clip verdicts, space cache, stack).
-	scratch: &'a mut HitScratch,
+	scratch:     &'a mut HitScratch,
 }
 
 impl<'a> Probe<'a> {
@@ -402,7 +455,17 @@ impl<'a> Probe<'a> {
 			scratch.spaces.resize(plan.spaces.len(), (0, None));
 		}
 		scratch.pending.clear();
-		Self { doc, plan, x, y, inert: Atom::new("inert"), skip: None, wheel: None, scratch }
+		Self {
+			doc,
+			plan,
+			x,
+			y,
+			inert: Atom::new("inert"),
+			skip: None,
+			touch_width: 0.0,
+			wheel: None,
+			scratch,
+		}
 	}
 
 	/// The point in `space`; `None` when the space is degenerate.
@@ -594,6 +657,29 @@ impl<'a> Probe<'a> {
 		Hits { pointer: None, wheel: self.wheel }
 	}
 
+	/// Whether the point, `p` in the space of `geo`, presses `node` through its
+	/// wide finger target ([`Document::widen_touch_target`]).
+	fn touches(&self, node: NodeId, geo: &Geo, p: Vec2) -> bool {
+		let doc = self.doc;
+		let Some(span) = doc.node(node).touch_span.filter(|_| self.touch_width > 0.0) else {
+			return false;
+		};
+		let ink = geo.border.local().raw();
+		let row = match span {
+			TouchSpan::Control => None,
+			TouchSpan::Row => Row::of(doc, node),
+		};
+		let (top, bottom) = row.as_ref().map_or((ink.y, ink.bottom()), |row| {
+			((geo.origin.y + row.top).min(ink.y), (geo.origin.y + row.bottom).max(ink.bottom()))
+		});
+		let across = if row.is_some_and(|row| row.label_before) {
+			ink.x..ink.x + self.touch_width
+		} else {
+			ink.right() - self.touch_width..ink.right()
+		};
+		across.contains(&p.x) && (top..bottom).contains(&p.y) && takes_pointer(doc, node)
+	}
+
 	/// Whether the point may hit box item `at` (at geometry `geo`) or a box
 	/// of its run: they share its space and its clips (a box paints inside
 	/// the clips of the boxes above it), and its [`Extent`] bounds them.
@@ -610,9 +696,16 @@ impl<'a> Probe<'a> {
 		if !self.clipped_in(g.clip) {
 			return false;
 		}
+		// A row reaches past its control by any height.
+		if self.touch_width > 0.0
+			&& let Item::Box { node, .. } = plan.items[at]
+			&& doc.node(node).touch_span.is_some()
+		{
+			return true;
+		}
 		let span = extent(doc, plan, at).rect;
 		let (x, y) = (g.origin.x, g.origin.y);
-		let slack = SLACK + DRIFT * x.abs().max(y.abs());
+		let slack = SLACK + DRIFT * x.abs().max(y.abs()) + self.touch_width;
 		!(p.x < x + span.lo.x - slack
 			|| p.x > x + span.hi.x + slack
 			|| p.y < y + span.lo.y - slack
@@ -635,6 +728,9 @@ impl<'a> Probe<'a> {
 			return None;
 		}
 		let n = doc.node(node);
+		if self.touches(node, &geo, p) {
+			return Some(Hits::at(node, self.wheel));
+		}
 		let svg = n.tag() == Some(crate::Tag::Svg) && !convert::hidden(&n.style.computed);
 		// Only `svg` shapes and inline content hit outside the border box:
 		// any other box missing the point is passed over before its radii
@@ -897,6 +993,14 @@ pub fn to_local(doc: &Document, node: NodeId, x: f32, y: f32) -> Option<Vec2> {
 }
 
 impl Document {
+	/// Lets a narrow control take finger presses beside it, up to the host's
+	/// wide target size and as tall as `span`: to its left, or on the side away
+	/// from its label. Only takes effect while [`Self::set_wide_touch_targets`]
+	/// is on.
+	pub fn widen_touch_target(&mut self, node: NodeId, span: TouchSpan) {
+		self.node_mut(node).touch_span = Some(span);
+	}
+
 	/// Topmost element at viewport point `(x, y)` (`elementFromPoint`), for
 	/// hosts and widgets routing pointers themselves; reads the last layout.
 	pub fn hit_test(&self, x: f32, y: f32) -> Option<NodeId> {

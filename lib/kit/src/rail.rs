@@ -62,7 +62,7 @@
 use std::{rc::Rc, sync::LazyLock};
 
 use stencil_ui::{
-	ComputedStyle, Document, Event, NodeId, PaintCx, Painted,
+	ComputedStyle, Document, Event, NodeId, PaintCx, Painted, TouchSpan,
 	color::Rgba,
 	css::{Invalidation, Property, PropertyDesc, Syntax, register_property},
 	gfx,
@@ -646,6 +646,7 @@ pub fn install(doc: &mut Document, el: NodeId, title: Option<&str>) {
 		None => doc.remove_attr(el, "title"),
 	}
 	doc.set_painted(el, Rail { title, ..Rail::default() });
+	doc.widen_touch_target(el, TouchSpan::Control);
 }
 
 /// Shows a viewport `view` long at `offset` into content `total` long
