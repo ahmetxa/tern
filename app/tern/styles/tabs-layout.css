@@ -323,7 +323,7 @@
 		}
 	}
 	html.lay-rail.tabs-v.tabs-auto {
-		--tn-band: max(28px, calc(40px * var(--tn-zoom, 1)));
+		--tn-band: max(var(--tn-title-min), calc(40px * var(--tn-zoom, 1)));
 	}
 	html.lay-studio.tabs-v.tabs-auto,
 	html.csd.lay-studio.tabs-v {
@@ -342,12 +342,12 @@
 	}
 
 	html.csd {
+		--tn-csd-end: calc(112px + 3 * (var(--tn-caption-ctl, 28px) - 28px));
 		#tabbar {
-			padding-right: calc(112px / var(--tn-zoom, 1));
+			padding-right: calc(var(--tn-csd-end) / var(--tn-zoom, 1));
 		}
-		/* the rail has no top bar: the controls take the top of its tab column, the
-     room it keeps above the tabs (at least the controls' 52 window px), never
-     the terminal's */
+		/* The rail's controls keep 12px on either side of their height, above
+		   the tab column rather than over its tabs. */
 		&.lay-rail,
 		&.lay-float.tabs-v {
 			#tabbar {
@@ -361,7 +361,10 @@
 		}
 		&.lay-rail,
 		&.lay-float.tabs-v {
-			--tn-rail-top: max(52px, calc(52px * var(--tn-zoom, 1)));
+			--tn-rail-top: max(
+				calc(var(--tn-caption-ctl, 28px) + 24px),
+				calc(52px * var(--tn-zoom, 1))
+			);
 		}
 	}
 

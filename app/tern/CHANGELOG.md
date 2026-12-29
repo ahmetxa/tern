@@ -22,6 +22,10 @@ versions (`src/changelog.rs`).
 
 - Her voice follows your preferences in `USER.md`, talks about one task at a time, and passes on your yes or no instead of answering for you
 
+#### Windows
+
+- Title-bar buttons grow when you fold a 2-in-1 into tablet posture and return to their usual size in laptop posture
+
 ### Fixed
 
 #### omp & agent chats

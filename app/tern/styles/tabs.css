@@ -367,13 +367,13 @@
 
 	/* window controls the app draws in place of a system title bar (Linux,
    Windows; view/csd.rs): top right, the top bar keeps clear of them. Like
-   the traffic lights they keep their size (28px tall) at any font, centered
-   in the zoomed bar (--tn-bar) */
+   the traffic lights they keep their size at any font, centered in the
+   zoomed bar (--tn-bar) */
 	.csd-ctl {
 		display: none;
 		html.csd & {
 			position: fixed;
-			top: calc((var(--tn-bar) - 28px) / 2);
+			top: calc((var(--tn-bar) - var(--tn-caption-ctl, 28px)) / 2);
 			right: 8px;
 			z-index: 70;
 			display: flex;
@@ -383,6 +383,10 @@
 		}
 	}
 	html.csd {
+		.csd-ctl .icon-btn {
+			width: var(--tn-caption-ctl, var(--ctl-h-sm));
+			height: var(--tn-caption-ctl, var(--ctl-h-sm));
+		}
 		.csd-ctl .csd-close:hover {
 			background: var(--bad-fill);
 			color: #fff;

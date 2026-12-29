@@ -13,12 +13,15 @@
 
 @layer defaults;
 
+html:is(.tn-phone, .tn-touch, .win-tablet) {
+	--tp-ctl: 44px;
+}
+
 @scope (:root:is(.tn-phone, .tn-touch)) {
 	:scope:is(html) {
-		/* a row, a two-line row, a control's least side (Apple's 44pt) */
+		/* a row and a two-line row */
 		--tp-row: 44px;
 		--tp-row-lg: 56px;
-		--tp-ctl: 44px;
 		/* iOS's type ladder: the bar's title, body (a row's label), a row's
 	   value or second line, footnote, caption; nothing under 11 */
 		--tp-title: 17px;

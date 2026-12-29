@@ -247,6 +247,9 @@ pub enum World {
 	/// ([`super::csd`]).
 	#[op("decorations {controls}")]
 	Decorations(Controls),
+	/// Simulates the Windows tablet posture for title-bar controls.
+	#[op("tablet-posture {on}")]
+	TabletPosture(OnOff),
 	/// Has the home indicator reach this many points up into the window, as
 	/// an iPhone's or iPad's does under a window running to the screen's
 	/// foot (0: none, or the keyboard is up).
@@ -805,6 +808,10 @@ impl scenario::World for World {
 				return Ok(Settle::After(SETTLED_MS));
 			},
 			Self::Decorations(controls) => super::csd::force(app, *controls),
+			Self::TabletPosture(on) => {
+				super::csd::set_tablet_posture(app, on.on());
+				return Ok(Settle::After(SETTLED_MS));
+			},
 			Self::HomeIndicator(points) => {
 				super::window::set_home_indicator(app, f64::from(*points));
 				app.render();

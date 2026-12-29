@@ -1531,6 +1531,8 @@ impl Doc for Tern {
 	// starts again for `tern restart`; headless sessions never attach.
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	fn attached(&mut self, host: &mut Host) {
+		#[cfg(windows)]
+		super::csd::set_tablet_posture(self, host.tablet_posture());
 		if self.is_quick() {
 			// No controls at all: the app's chrome, which draws none here.
 			stencil_kit::chrome::controls::WindowControls::request(host, false);
@@ -1624,6 +1626,10 @@ impl Doc for Tern {
 	}
 
 	fn host_event(&mut self, host: &mut Host, event: &Event) -> bool {
+		if let Event::TabletPosture(on) = *event {
+			super::csd::set_tablet_posture(self, on);
+			return true;
+		}
 		self.stage.reclaim_terms(&mut self.session);
 		self.drain_deferred();
 		// The window the user works in sizes the programs it shows, though

@@ -45,7 +45,7 @@
 
 @scope (html.lay-dock) {
 	:scope {
-		--tn-bar: max(28px, calc(28px * var(--tn-zoom, 1)));
+		--tn-bar: max(var(--tn-title-min), calc(28px * var(--tn-zoom, 1)));
 		&:not(.tn-widgets, .csd, .csd-tl, .tl-sys) {
 			--tn-bar: 0px;
 		}
@@ -430,7 +430,7 @@
 			padding-left: 16px;
 		}
 		&.tn-widgets.csd #widgetbar {
-			padding-right: calc(112px / var(--tn-zoom, 1));
+			padding-right: calc(var(--tn-csd-end) / var(--tn-zoom, 1));
 		}
 		#panel .tn-stage,
 		.tp {

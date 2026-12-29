@@ -71,9 +71,9 @@ use windows_sys::{
 				GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, HMENU, HTCAPTION, HTCLIENT,
 				HTMAXBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_TOP, IDC_ARROW, IsIconic,
 				IsWindowVisible, IsZoomed, KillTimer, LoadCursorW, MA_NOACTIVATE, MB_ICONINFORMATION,
-				MB_OK, MINMAXINFO, MSG, MessageBoxW, PEEK_MESSAGE_REMOVE_TYPE, PM_QS_INPUT,
+				MB_OK, MINMAXINFO, MSG, MessageBoxW, NID_INTEGRATED_TOUCH, PEEK_MESSAGE_REMOVE_TYPE, PM_QS_INPUT,
 				PM_QS_POSTMESSAGE, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage,
-				RegisterClassExW, SIZE_MINIMIZED, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
+				RegisterClassExW, SIZE_MINIMIZED, SM_CONVERTIBLESLATEMODE, SM_CXDOUBLECLK, SM_CYDOUBLECLK, SM_DIGITIZER,
 				SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
 				SW_SHOWMAXIMIZED, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE,
 				SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor,
@@ -483,6 +483,8 @@ pub struct Shared {
 	pub reduce_transparency: Cell<bool>,
 	/// Last reported high-contrast setting.
 	pub increase_contrast:   Cell<bool>,
+	/// Last reported tablet posture.
+	pub tablet_posture:      Cell<bool>,
 	/// The app's name (the window title) for role labels and the About box.
 	title:                   String,
 	/// The message the taskbar broadcasts when it is (re)created.
@@ -908,6 +910,7 @@ impl Shared {
 			reduce_motion: Cell::new(false),
 			reduce_transparency: Cell::new(reduce_transparency()),
 			increase_contrast: Cell::new(false),
+			tablet_posture: Cell::new(false),
 			title: options.title.clone(),
 			#[cfg(feature = "tray")]
 			taskbar_created,
@@ -1302,6 +1305,24 @@ impl Shared {
 				return Some(1);
 			},
 			WM_CAPTURECHANGED if lparam as HWND != self.hwnd() => self.buttons.set(0),
+			// Snap Layouts makes our maximize button non-client, even for
+			// touch. Deliver the contact to the button without changing the
+			// mouse hit test that makes Snap Layouts work.
+			WM_NCPOINTERDOWN if self.tablet_posture.get() && self.is_maximize_hit(wparam >> 16) => {
+				return self.contact_message(WM_POINTERDOWN, input::pointer_id(wparam));
+			},
+			WM_NCPOINTERUPDATE | WM_NCPOINTERUP => {
+				let id = input::pointer_id(wparam);
+				if self.contacts.borrow().contains(&id) {
+					let msg = if msg == WM_NCPOINTERUP {
+						WM_POINTERUP
+					} else {
+						WM_POINTERUPDATE
+					};
+					return self.contact_message(msg, id);
+				}
+				return None;
+			},
 			WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP => {
 				return self.contact_message(msg, input::pointer_id(wparam));
 			},
@@ -1486,6 +1507,7 @@ impl Shared {
 		self.dark.set(dark_theme());
 		self.reduce_motion.set(reduce_motion());
 		self.increase_contrast.set(increase_contrast());
+		self.tablet_posture.set(tablet_posture());
 		set_dark_title_bar(hwnd, self.dark.get());
 		self.icons.update(hwnd);
 		let _ = self.pacer.set(Pacer::start(hwnd, WM_TICK));
@@ -3438,8 +3460,12 @@ impl Shared {
 		self.show_popups();
 	}
 
-	/// `WM_SETTINGCHANGE`: reports theme and animation-setting changes.
+	/// `WM_SETTINGCHANGE`: refreshes appearance and device settings.
 	fn settings_changed(&self) {
+		let tablet = tablet_posture();
+		if self.tablet_posture.replace(tablet) != tablet {
+			self.dispatch(Event::TabletPosture(tablet));
+		}
 		let dark = dark_theme();
 		if self.dark.replace(dark) != dark {
 			set_dark_title_bar(self.hwnd(), dark);
@@ -3581,6 +3607,15 @@ fn increase_contrast() -> bool {
 		)
 	};
 	read != 0 && setting.dwFlags & HCF_HIGHCONTRASTON != 0
+}
+
+/// Slate mode is not defined for desktops, so require integrated touch.
+fn tablet_posture() -> bool {
+	// SAFETY: reads device settings without pointers.
+	unsafe {
+		GetSystemMetrics(SM_CONVERTIBLESLATEMODE) == 0
+			&& GetSystemMetrics(SM_DIGITIZER) as u32 & NID_INTEGRATED_TOUCH != 0
+	}
 }
 
 /// Draws the title bar dark or light (Windows 10 20H1 and later; ignored

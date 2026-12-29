@@ -116,7 +116,14 @@
 		}
 		/* Tern's own window controls (html.csd, tabs.css) take the far end */
 		&.csd:not(.tabs-v) #tabbar {
-			padding-right: calc(112px / var(--tn-zoom, 1));
+			padding-right: calc(var(--tn-csd-end) / var(--tn-zoom, 1));
+		}
+		@media (max-width: 600px) {
+			/* The trailing caption buttons already take their space; give
+			   the active tab the leading space reserved for traffic lights. */
+			&.csd.win-tablet:not(.tabs-v) #tabbar {
+				padding-left: calc(12px / var(--tn-zoom, 1));
+			}
 		}
 	}
 
