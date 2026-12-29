@@ -118,9 +118,9 @@ impl Host {
 	}
 
 	/// Whether the user is moving or resizing the window (the system's
-	/// size/move loop).
+	/// size/move loop, or a pen or touch contact holding the window).
 	pub fn live_resizing(&self) -> bool {
-		self.shared.live_resizing.get()
+		self.shared.live_resizing.get() || self.shared.grip.get().is_some_and(|grip| grip.moving)
 	}
 
 	/// Whether the window is in full screen (F11).
@@ -295,9 +295,7 @@ impl Host {
 	/// [`Event::PointerDown`](crate::Event::PointerDown); runs after the
 	/// callback returns.
 	pub fn begin_window_drag(&mut self) {
-		if self.shared.pressing.get() {
-			self.shared.defer(Deferred::Drag);
-		}
+		self.shared.begin_window_drag();
 	}
 
 	/// Performs the title-bar double-click action (maximize or restore).

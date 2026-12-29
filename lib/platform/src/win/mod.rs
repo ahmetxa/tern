@@ -77,6 +77,10 @@
 //! taps count like clicks (the double-click time, a fingertip-wide slop); a
 //! pen in range hovers with unpressed moves; a canceled contact or lost
 //! pointer capture is [`Event::PointerCancel`](crate::Event::PointerCancel).
+//! The system's move and size loops don't see contacts, so one that drags
+//! the app's topbar, or a finger on a bottom corner (reaching further than
+//! the border there), moves or sizes the window itself (see `grip`), without
+//! Aero Snap.
 //! The system's touch and pen feedback (contact visualization, tap and
 //! press-and-hold indicators, press-and-hold right-click) is off for the
 //! window: the document recognizes long presses, touch pinches and touch
@@ -104,6 +108,7 @@ mod drag;
 mod frame;
 #[cfg(feature = "global-input")]
 mod global_input;
+mod grip;
 mod host;
 mod icon;
 mod ime;

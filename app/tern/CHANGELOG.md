@@ -28,6 +28,10 @@ versions (`src/changelog.rs`).
 
 - Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters
 
+#### Windows
+
+- Dragging the title bar with a finger or pen didn't move the window, and its corners were hard to resize by touch
+
 ## 1.0.7
 
 ### Changed
