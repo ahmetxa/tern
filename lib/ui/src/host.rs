@@ -379,6 +379,13 @@ impl Document {
 		self.input.tapped = Some(PointerType::Touch);
 	}
 
+	/// Takes back the tap a click comes from, before hosts hear of it
+	/// ([`HostRequest::Tapped`]): it asks for no typing, though a field has the
+	/// keys.
+	pub const fn forget_tap(&mut self) {
+		self.input.tapped = None;
+	}
+
 	/// Puts `text` on the clipboard: the host takes it after this turn,
 	/// replacing what an earlier copy of the turn put there.
 	pub fn copy(&mut self, text: String) {

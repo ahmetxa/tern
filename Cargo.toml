@@ -851,8 +851,9 @@ web-time = "1.1.0"
 webview2-com = "0.39.1"
 # The Win32 host's OLE drag and drop (COM objects via `#[implement]`, whose
 # expansion names `windows_core`), file dialogs, spell checking (`ISpellChecker`),
-# toast notifications and the share sheet (WinRT); stencil-screen's Windows
-# host (DXGI desktop duplication on Direct3D 11, SendInput, the clipboard);
+# toast notifications, the share sheet and the on-screen keyboard (WinRT);
+# stencil-screen's Windows host (DXGI desktop duplication on Direct3D 11,
+# SendInput, the clipboard);
 # stencil-gfx's Direct3D 11 backend (DXGI, DirectComposition swapchains, FXC
 # loaded from the system folder) and OpenGL backend's WGL layer (pixel formats,
 # contexts, `opengl32.dll`); the version accesskit_windows already uses.
@@ -863,6 +864,7 @@ windows = { version = "0.62.2", default-features = false, features = [
 	"Storage",
 	"Storage_Streams",
 	"UI_Notifications",
+	"UI_ViewManagement",
 	"Win32_Devices_Display",
 	"Win32_Foundation",
 	"Win32_Globalization",
@@ -883,6 +885,7 @@ windows = { version = "0.62.2", default-features = false, features = [
 	"Win32_System_StationsAndDesktops",
 	"Win32_System_SystemServices",
 	"Win32_System_Threading",
+	"Win32_System_WinRT",
 	"Win32_UI_HiDpi",
 	"Win32_UI_Input_KeyboardAndMouse",
 	"Win32_UI_Shell",

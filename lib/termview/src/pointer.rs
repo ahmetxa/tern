@@ -334,9 +334,12 @@ pub fn pointerdown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 			};
 		} else if ui.direct(ev.pointer) && ev.button == PointerButton::Primary {
 			// Not prevented: a long press opens the menu, a pan past the
-			// slop comes back as moves that scroll ([`pointermove`]).
+			// slop comes back as moves that scroll ([`pointermove`]). The
+			// default would take the keys to the cells, which have no use for
+			// them.
 			ui.clear_selection();
 			grid.focus(ui);
+			ev.keep_focus();
 			grid.fingers.touch = Some(Touch::new(ev));
 			// A touch selection stays while the finger pans; its lift
 			// decides ([`touchsel::lift`]).

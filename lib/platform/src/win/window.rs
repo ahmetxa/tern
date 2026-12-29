@@ -124,11 +124,13 @@ use super::{
 	icon::{self, WindowIcons},
 	ime,
 	input::{self, Contact, KeyMessage},
+	input_pane::TouchKeyboard,
 	menu::{Chosen, MenuBar, NativeMenu, colorref, wide},
 	pinch::{self, Pinch},
 	shortcuts::Shortcuts,
 	system::{self, SystemState},
 	taskbar::{self, Taskbar},
+	touch_keyboard,
 };
 #[cfg(feature = "tray")]
 use crate::Tray;
@@ -167,6 +169,9 @@ pub const WM_WEBVIEW: u32 = WM_APP + 7;
 /// Posted by the global input monitor's hooks ([`global_input`]).
 #[cfg(feature = "global-input")]
 pub const WM_GLOBAL_INPUT: u32 = WM_APP + 8;
+/// Posted as the on-screen keyboard comes, changes and goes while the window
+/// is in full screen ([`TouchKeyboard::told`]).
+pub const WM_TOUCH_KEYBOARD: u32 = WM_APP + 9;
 /// Timer id of [`Host::request_frame_after`].
 const FRAME_TIMER: usize = 1;
 /// Timer id of [`pinch::PAUSE_MS`], set while a touchpad pinch is under way.
@@ -233,6 +238,8 @@ pub enum Deferred {
 	Dialog(Box<dialog::Request>),
 	/// Show the About box.
 	About,
+	/// Ask for the on-screen keyboard.
+	TouchKeyboard,
 }
 
 pub(crate) struct QueuedCommand(Rc<Shared>, Deferred);
@@ -362,6 +369,9 @@ struct Restore {
 	style:     isize,
 	/// Position, size and show state before full screen.
 	placement: WINDOWPLACEMENT,
+	/// That position without the on-screen keyboard, where Windows had the
+	/// window clear of it.
+	home:      Option<RECT>,
 }
 
 /// Everything the window procedure and the [`Host`] share.
@@ -402,8 +412,8 @@ pub struct Shared {
 	framed:                  Cell<bool>,
 	/// When the pending `request_frame_after` timer is due.
 	timer_deadline:          Cell<Option<f64>>,
-	/// Client size (px) and DPI last delivered to [`App::resized`].
-	delivered:               Cell<Option<(i32, i32, u32)>>,
+	/// Size (points) and DPI last delivered to [`App::resized`].
+	delivered:               Cell<Option<(DSize, u32)>>,
 	/// Client size in points.
 	pub size:                Cell<DSize>,
 	/// Device px per point.
@@ -444,6 +454,10 @@ pub struct Shared {
 	caret:                   Cell<Option<DRect>>,
 	/// The IME is enabled while text input is on ([`Self::set_ime`]).
 	ime:                     Cell<bool>,
+	/// What pressed in the client area last.
+	pressed_by:              Cell<PointerType>,
+	/// The on-screen keyboard over the window.
+	touch_keyboard:          TouchKeyboard,
 	/// A non-empty IME composition was reported.
 	marked:                  Cell<bool>,
 	/// High surrogate of a `WM_CHAR` pair awaiting its low half.
@@ -881,6 +895,8 @@ impl Shared {
 			pressing: Cell::new(None),
 			caret: Cell::new(None),
 			ime: Cell::new(true),
+			pressed_by: Cell::default(),
+			touch_keyboard: TouchKeyboard::default(),
 			marked: Cell::new(false),
 			high_surrogate: Cell::new(None),
 			alt_code: Cell::default(),
@@ -1175,6 +1191,10 @@ impl Shared {
 				self.notify_resize();
 				// Restored from minimized: the frame held meanwhile ticks.
 				self.pace();
+			},
+			WM_TOUCH_KEYBOARD => {
+				self.touch_keyboard.told(wparam, lparam);
+				self.notify_resize();
 			},
 			WM_DPICHANGED => {
 				// SAFETY: `lParam` of `WM_DPICHANGED` is the suggested window
@@ -1593,20 +1613,29 @@ impl Shared {
 		(width, height, dpi)
 	}
 
-	/// Size or DPI changed: `resized` then a synchronous `frame`.
+	/// Size or DPI changed, or the on-screen keyboard over a window in full
+	/// screen: `resized` then a synchronous `frame`. There the app gets the
+	/// height above the keyboard, since Windows leaves the window under it;
+	/// [`Self::size`] stays the client area's, which apps keep to open the
+	/// window at again.
 	fn notify_resize(&self) {
 		if !self.attached.get() {
 			return;
 		}
-		let measured = self.measure();
+		let (width, height, dpi) = self.measure();
 		self.a11y.rescale(self.scale.get());
 		self.webviews.rescale(self.scale.get());
 		#[cfg(feature = "webview")]
 		self.wpe.rescale(self.scale.get());
-		if measured.0 <= 0 || measured.1 <= 0 || self.delivered.get() == Some(measured) {
+		let (mut size, scale) = (self.size.get(), self.scale.get());
+		if self.is_fullscreen() {
+			size.h = size
+				.h
+				.min(f64::from(self.touch_keyboard.room(self.hwnd())) / scale);
+		}
+		if width <= 0 || height <= 0 || self.delivered.get() == Some((size, dpi)) {
 			return;
 		}
-		let (size, scale) = (self.size.get(), self.scale.get());
 		let requested = self.frame_requested.replace(false);
 		let now = clock::now();
 		let ran = self.with_client(|app, host| {
@@ -1621,7 +1650,7 @@ impl Shared {
 			self.queued.borrow_mut().push(Queued::Resize);
 			return;
 		}
-		self.delivered.set(Some(measured));
+		self.delivered.set(Some((size, dpi)));
 		self.framed.set(true);
 		self.pace();
 	}
@@ -1890,6 +1919,14 @@ impl Shared {
 				self.dispatch(reply);
 			},
 			Deferred::About => crate::window_commands::native_loop(|| self.about()),
+			Deferred::TouchKeyboard => {
+				if self.is_fullscreen() {
+					self.touch_keyboard.watch(hwnd);
+					// It may be up already.
+					self.notify_resize();
+				}
+				self.touch_keyboard.ask(hwnd);
+			},
 		}
 	}
 
@@ -2348,6 +2385,7 @@ impl Shared {
 			PointerButton::Forward => 16,
 		};
 		if down {
+			self.pressed_by.set(PointerType::Mouse);
 			if self.buttons.get() == 0 {
 				// SAFETY: captures the mouse for this thread's window.
 				unsafe { SetCapture(self.hwnd()) };
@@ -2449,6 +2487,7 @@ impl Shared {
 		match msg {
 			WM_POINTERDOWN if !down => {
 				self.contacts.borrow_mut().push(id);
+				self.pressed_by.set(pointer.kind);
 				let clicks = if pointer.primary {
 					let limits = self.multi_click().for_taps();
 					let tap = Press::next(
@@ -2814,6 +2853,15 @@ impl Shared {
 		}
 	}
 
+	/// A tap of `kind` ([`Host::tapped`]): a finger's asks for the on-screen
+	/// keyboard ([`touch_keyboard::wanted`]).
+	pub fn tapped(&self, kind: PointerType) {
+		let typing = self.caret.get().is_some() && self.has_focus();
+		if touch_keyboard::wanted(kind, self.pressed_by.get(), typing) {
+			self.defer(Deferred::TouchKeyboard);
+		}
+	}
+
 	/// Turns the IME on (the default) or off for focused text fields: off,
 	/// the window has no input context and keys type through the keyboard
 	/// layout alone. A composition in progress ends.
@@ -2899,7 +2947,11 @@ impl Shared {
 	fn toggle_fullscreen(&self) {
 		let hwnd = self.hwnd();
 		let restore = self.fullscreen.borrow_mut().take();
-		if let Some(restore) = restore {
+		if let Some(mut restore) = restore {
+			let keyboard = self.touch_keyboard.unwatch();
+			if let Some(home) = restore.home.filter(|_| !keyboard) {
+				restore.placement.rcNormalPosition = home;
+			}
 			self.apply_backdrop();
 			self.dispatch(Event::Fullscreen(false));
 			let bar = self.bar_handle();
@@ -2930,7 +2982,20 @@ impl Shared {
 			GetWindowLongPtrW(hwnd, GWL_STYLE)
 		};
 		let monitor = monitor_rect(hwnd, false);
-		self.fullscreen.replace(Some(Restore { style, placement }));
+		let asked = self.touch_keyboard.asked();
+		let home = asked
+			.then(|| {
+				self
+					.touch_keyboard
+					.normal_home(hwnd, placement.rcNormalPosition)
+			})
+			.flatten();
+		self
+			.fullscreen
+			.replace(Some(Restore { style, placement, home }));
+		if asked {
+			self.touch_keyboard.watch(hwnd);
+		}
 		self.apply_backdrop();
 		self.dispatch(Event::Fullscreen(true));
 		let windowed = WS_OVERLAPPEDWINDOW as isize;
@@ -2974,20 +3039,24 @@ impl Shared {
 	}
 
 	/// The client size in points and outer frame in pixels; for a maximized
-	/// window, the normal bounds and a flag to maximize after reopening.
+	/// window, the normal bounds and a flag to maximize after reopening, and
+	/// for one clear of the on-screen keyboard [`Self::place_off_keyboard`].
 	pub fn windowed_place(&self) -> (DSize, [i32; 4], bool) {
 		let hwnd = self.hwnd();
 		// SAFETY: plain query of this window.
 		if self.is_fullscreen() || unsafe { IsZoomed(hwnd) } == 0 {
-			return (self.size.get(), system::window_pixels(hwnd), false);
+			let (size, frame) = self
+				.place_off_keyboard()
+				.unwrap_or_else(|| (self.size.get(), system::window_pixels(hwnd)));
+			return (size, frame, false);
 		}
 		// SAFETY: `WINDOWPLACEMENT` is plain data; all-zero is valid.
 		let mut placement: WINDOWPLACEMENT = unsafe { mem::zeroed() };
 		placement.length = mem::size_of::<WINDOWPLACEMENT>() as u32;
 		// SAFETY: plain queries of this window; `placement` is sized.
-		let (dpi, ex_style) = unsafe {
+		let ex_style = unsafe {
 			GetWindowPlacement(hwnd, &mut placement);
-			(GetDpiForWindow(hwnd), GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32)
+			GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32
 		};
 		// Workspace coordinates: those of a window with a taskbar button
 		// count from the primary monitor's work area.
@@ -3007,19 +3076,40 @@ impl Shared {
 			(0, 0)
 		};
 		let normal = placement.rcNormalPosition;
-		let scale = f64::from(dpi.max(1)) / BASE_DPI;
-		let (border_width, border_height) = self.frame_size(DSize { w: 0.0, h: 0.0 });
-		let size = DSize {
-			w: f64::from(normal.right - normal.left - border_width) / scale,
-			h: f64::from(normal.bottom - normal.top - border_height) / scale,
-		};
 		let frame = [
 			normal.left + dx,
 			normal.top + dy,
 			normal.right - normal.left,
 			normal.bottom - normal.top,
 		];
-		(size, frame, true)
+		(self.client_size(frame), frame, true)
+	}
+
+	/// While Windows has the window clear of the on-screen keyboard, the client
+	/// size in points and outer frame in pixels it goes back to as that goes.
+	pub fn place_off_keyboard(&self) -> Option<(DSize, [i32; 4])> {
+		let hwnd = self.hwnd();
+		// SAFETY: plain query of this window.
+		let minimized = unsafe { IsIconic(hwnd) } != 0;
+		// Neither of those frames is one Windows moved clear of it.
+		if !self.touch_keyboard.asked() || minimized || self.is_fullscreen() {
+			return None;
+		}
+		let [left, top, right, bottom] = self.touch_keyboard.home(hwnd)?;
+		let frame = [left, top, right - left, bottom - top];
+		Some((self.client_size(frame), frame))
+	}
+
+	/// The client size in points of the window at an outer frame in pixels.
+	fn client_size(&self, [_, _, width, height]: [i32; 4]) -> DSize {
+		// SAFETY: plain query of this window.
+		let dpi = unsafe { GetDpiForWindow(self.hwnd()) };
+		let scale = f64::from(dpi.max(1)) / BASE_DPI;
+		let (border_width, border_height) = self.frame_size(DSize { w: 0.0, h: 0.0 });
+		DSize {
+			w: f64::from(width - border_width) / scale,
+			h: f64::from(height - border_height) / scale,
+		}
 	}
 
 	/// Resizes the client area to `size` points (restoring a maximized

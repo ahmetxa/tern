@@ -29,7 +29,9 @@
 //! Input comes from window messages, typing and IME
 //! composition from `WM_CHAR` and IMM32; Alt codes (Alt held while typing a
 //! code on the numeric keypad) are composed by the host itself, their
-//! digits withheld from the app. Menus are native `HMENU`s: the
+//! digits withheld from the app. A finger's tap on a text field asks for the
+//! on-screen keyboard, above which the app is laid out where Windows leaves
+//! the window under it (see `touch_keyboard`). Menus are native `HMENU`s: the
 //! window's menu bar (with its
 //! accelerators matched against unconsumed key-downs), context menus from
 //! `TrackPopupMenuEx`, and the menu of a notification-area (tray) icon
@@ -115,6 +117,7 @@ mod host;
 mod icon;
 mod ime;
 mod input;
+mod input_pane;
 mod menu;
 #[cfg(feature = "notifications")]
 mod notify;
@@ -129,6 +132,7 @@ mod shortcuts;
 pub mod spelling;
 mod system;
 mod taskbar;
+mod touch_keyboard;
 #[cfg(feature = "tray")]
 mod tray;
 #[cfg(feature = "webview-drive")]

@@ -2220,6 +2220,9 @@ impl Tern {
 			if !self.is_quick() {
 				reopen(self, host, Reopen::Shown);
 				let size = host.size();
+				// Windows shrinks it only while the on-screen keyboard is up.
+				#[cfg(windows)]
+				let size = host.size_off_keyboard().unwrap_or(size);
 				if self.session.set_window_place(DSize::from(size), None, None) {
 					self.session.publish();
 				}

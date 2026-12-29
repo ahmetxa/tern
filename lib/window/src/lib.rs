@@ -1011,9 +1011,9 @@ impl HostSync {
 	/// reads fields), then carries out its [`HostRequest`]s. On iOS the text
 	/// input goes again as the window comes back into focus (the app may have
 	/// lost its field while it was away). The requests: a finger's or pen's
-	/// tap (iOS, Android and phone browsers bring the software keyboard up on
-	/// it), the edit menu a long press asks for (iOS shows it), copied text,
-	/// the primary selection (Linux; dropped elsewhere), a hide of the
+	/// tap (iOS, Android, Windows and phone browsers bring the software keyboard
+	/// up on it), the edit menu a long press asks for (iOS shows it), copied
+	/// text, the primary selection (Linux; dropped elsewhere), a hide of the
 	/// pointer while typing, a composition the app committed itself (the
 	/// input method drops its own) and requested drag out of the window
 	/// ([`Document::start_drag`](stencil_ui::Document::start_drag); iOS and
@@ -1068,9 +1068,9 @@ impl HostSync {
 					// A tap that focused a field brings its keyboard up (phone
 					// browsers' too); elsewhere no software keyboard waits for
 					// one.
-					#[cfg(not(desktop))]
+					#[cfg(any(not(desktop), windows))]
 					host.tapped(kind);
-					#[cfg(desktop)]
+					#[cfg(all(desktop, not(windows)))]
 					let _ = kind;
 				},
 				HostRequest::EditMenu(menu) => {

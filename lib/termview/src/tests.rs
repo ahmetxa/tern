@@ -1030,6 +1030,33 @@ fn shift_arrows_select_at_the_shell_but_reach_raw_programs_unmodified() {
 	assert_eq!(sent.lock().as_slice(), b"\x1b[1;2D\x1b[1;2C");
 }
 
+/// A finger on the cells types into the grid from the moment it lands: a host
+/// asks for its on-screen keyboard as the finger lifts, over what has the keys
+/// then.
+#[test]
+fn a_finger_on_the_cells_leaves_the_keys_with_the_grid() {
+	use stencil_ui::{InputEvent, Pointer, PointerType};
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let mut doc = Document::new();
+	doc.add_compiled(&SHEET);
+	doc.set_viewport(800.0, 600.0, 1.0);
+	let body = doc.body();
+	let inbox = stencil_term::Inbox::new();
+	let term =
+		Rc::new(RefCell::new(Terminal::remote(stencil_term::Screen::new(80, 24), Silent, &inbox)));
+	let handle = GridHandle::mount(&mut doc, body, term);
+	doc.set_style(handle.root(), "width:800px;height:600px");
+	doc.update(0.0);
+	let input = handle.get(&doc).unwrap().input();
+	let pointer =
+		Pointer { kind: PointerType::Touch, id: 1, pressure: 0.5, primary: true, ..Pointer::MOUSE };
+	let (button, mods) = (PointerButton::Primary, Modifiers::default());
+	let (x, y) = (400.0, 300.0);
+	doc.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+	assert_eq!(doc.focused(), Some(input));
+}
+
 #[test]
 fn windows_right_click_requests_clipboard_even_when_a_cli_tracks_mouse() {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();

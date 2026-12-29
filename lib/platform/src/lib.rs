@@ -89,7 +89,9 @@
 //!   Input is the mouse and touchpad (wheel steps, magnify steps with Ctrl;
 //!   pinches as phased ones) plus pen and touch contacts from `WM_POINTER*`
 //!   messages (pressure, pen tilt); touch pinch and rotate are the document's
-//!   to recognize from the touches. The close button, Alt+F4 and the taskbar's
+//!   to recognize from the touches. A finger's tap on a text field asks for the
+//!   on-screen keyboard (`Host::tapped`), and the content of a window left
+//!   under it is laid out above it. The close button, Alt+F4 and the taskbar's
 //!   Close window arrive as `Event::CloseRequested` first. Its accessibility
 //!   tree is exposed to Narrator and other UI Automation clients through
 //!   AccessKit's Windows adapter. Drag and drop goes through OLE: the window is
@@ -410,6 +412,11 @@ mod win_pinch;
 #[allow(dead_code, reason = "only its tests run off Windows")]
 #[path = "win/accessory.rs"]
 mod win_accessory;
+// The Windows host's on-screen keyboard rules, tested everywhere.
+#[cfg(all(test, not(windows)))]
+#[allow(dead_code, reason = "only its tests run off Windows")]
+#[path = "win/touch_keyboard.rs"]
+mod win_touch_keyboard;
 
 pub use accelerator::{AccelMods, Accelerator, AcceleratorError};
 /// The accessibility tree vocabulary of [`Host::update_accessibility`] and

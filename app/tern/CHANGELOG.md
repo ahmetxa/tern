@@ -32,6 +32,7 @@ versions (`src/changelog.rs`).
 
 - Dragging the title bar with a finger or pen didn't move the window, and its corners were hard to resize by touch
 - Pinching on a touchpad didn't change the text size (fixed for Windows 11 24H2 and later)
+- Tapping a terminal or a chat's message box with a finger didn't open the on-screen keyboard
 
 ## 1.0.7
 
